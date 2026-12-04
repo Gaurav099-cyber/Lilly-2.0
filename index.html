@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lily</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 38%,#34173a 0%,#120817 55%,#030104 100%)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hint{position:fixed;bottom:18px;width:100%;text-align:center;font:12px system-ui,sans-serif;color:#fff9;letter-spacing:.1em;pointer-events:none;transition:opacity 2s}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="hint">DRAG TO ROTATE · PINCH TO ZOOM</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const TAU = Math.PI * 2, V3 = (a) => new THREE.Vector3(...a);
+let _s = 20261110;
+const rand = () => (_s = (_s * 1664525 + 1013904223) >>> 0) / 4294967296;
+const rnd = (a, b) => a + rand() * (b - a);
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+/* ---------- renderer, camera, lights ---------- */
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 60);
+camera.position.set(0, 0.4, 9);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, -0.3, 0);
+Object.assign(controls, { enableDamping: true, autoRotate: true, autoRotateSpeed: 0.7, minDistance: 2.5, maxDistance: 16, enablePan: false });
+
+scene.add(new THREE.HemisphereLight(0xffe6f0, 0x1a0a22, 0.35));
+const key = new THREE.DirectionalLight(0xfff0e6, 2.4);
+key.position.set(-3, 4.5, 5);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -4.5, right: 4.5, top: 4.5, bottom: -4.5, near: 1, far: 20 });
+key.shadow.bias = -0.0004; key.shadow.normalBias = 0.03;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xff8fb8, 1.3);
+rim.position.set(4, 2, -4);
+scene.add(rim);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  const d = Math.max(8.4, 5.4 / camera.aspect);
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  camera.position.copy(controls.target).addScaledVector(dir, d);
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- procedural textures ---------- */
+function tex(w, h, fn, srgb = true) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  fn(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+const C = { crimson: [.82, .07, .27], pink: [.95, .33, .52], pale: [1, .86, .91], deep: [.46, .01, .14], nectar: [.9, .82, .22] };
+
+function petalTex() {
+  return tex(256, 512, (g, w, h) => {
+    const im = g.createImageData(w, h);
+    for (let y = 0; y < h; y++) {
+      const u = 1 - y / h;
+      for (let x = 0; x < w; x++) {
+        const a = Math.abs(2 * x / w - 1);
+        let c = mix(C.crimson, C.pink, smooth(.3, .85, a));
+        if (a < .12 && u > .25) c = mix(c, C.deep, .35 * (1 - a / .12));
+        c = mix(c, C.pale, Math.max(smooth(.8, 1, a), smooth(.86, 1, u) * .6));
+        c = mix(c, C.nectar, (1 - smooth(.12, .5, u)) * (1 - smooth(.08, .5 - .2 * u, a)));
+        const n = .94 + .12 * rand(), i = (y * w + x) * 4;
+        im.data[i] = c[0] * n * 255; im.data[i + 1] = c[1] * n * 255; im.data[i + 2] = c[2] * n * 255; im.data[i + 3] = 255;
+      }
+    }
+    g.putImageData(im, 0, 0);
+    for (let k = 0; k < 120; k++) {
+      const u = .07 + .62 * Math.pow(rand(), 1.25), a = rnd(-.8, .8), r = rnd(1.2, 3.4);
+      g.fillStyle = 'rgba(75,0,28,.85)'; g.beginPath();
+      g.ellipse((a + 1) / 2 * w, (1 - u) * h, r, r * rnd(1, 1.6), 0, 0, TAU); g.fill();
+    }
+  });
+}
+function veinTex() {
+  return tex(128, 256, (g, w, h) => {
+    g.fillStyle = '#808080'; g.fillRect(0, 0, w, h);
+    for (let k = 0; k < 46; k++) {
+      const x = rnd(0, w);
+      g.strokeStyle = rand() < .5 ? 'rgba(0,0,0,.22)' : 'rgba(255,255,255,.18)'; g.lineWidth = rnd(1, 2.2);
+      g.beginPath(); g.moveTo(x, h); g.lineTo(x + rnd(-8, 8), 0); g.stroke();
+    }
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 5; g.beginPath(); g.moveTo(w / 2, h); g.lineTo(w / 2, 0); g.stroke();
+  }, false);
+}
+function leafTex() {
+  return tex(128, 512, (g, w, h) => {
+    const im = g.createImageData(w, h), D = [.06, .2, .05], Lg = [.3, .5, .16];
+    for (let y = 0; y < h; y++) {
+      const u = 1 - y / h;
+      for (let x = 0; x < w; x++) {
+        const a = Math.abs(2 * x / w - 1);
+        let c = mix(D, Lg, .25 + .4 * (1 - a) + .15 * u);
+        if (a < .05) c = mix(c, Lg, .7);
+        if (Math.abs(Math.sin(u * 40 + a * 5)) > .94) c = mix(c, Lg, .35);
+        const n = .92 + .16 * rand(), i = (y * w + x) * 4;
+        im.data[i] = c[0] * n * 255; im.data[i + 1] = c[1] * n * 255; im.data[i + 2] = c[2] * n * 255; im.data[i + 3] = 255;
+      }
+    }
+    g.putImageData(im, 0, 0);
+  });
+}
+
+/* ---------- materials ---------- */
+const bump = veinTex();
+const petalMats = [petalTex(), petalTex()].map(m => new THREE.MeshPhysicalMaterial({
+  map: m, bumpMap: bump, bumpScale: 1.5, roughness: .5, side: THREE.DoubleSide,
+  sheen: 1, sheenRoughness: .35, sheenColor: new THREE.Color(0xffb6d0), clearcoat: .12,
+  emissive: 0xffffff, emissiveMap: m, emissiveIntensity: .12, envMapIntensity: .7,
+}));
+const leafM = new THREE.MeshPhysicalMaterial({ map: leafTex(), roughness: .4, clearcoat: .3, side: THREE.DoubleSide, envMapIntensity: .6 });
+const stemM = new THREE.MeshStandardMaterial({ color: 0x3a6b22, roughness: .5 });
+const filM = new THREE.MeshStandardMaterial({ color: 0xe9efc6, roughness: .5 });
+const pistM = new THREE.MeshStandardMaterial({ color: 0xc8d58b, roughness: .45 });
+const stigM = new THREE.MeshStandardMaterial({ color: 0x7a8a3a, roughness: .6 });
+const anthM = new THREE.MeshStandardMaterial({ color: 0xa23a10, roughness: .85, emissive: 0x2a0c00 });
+
+/* ---------- petal / leaf surface ---------- */
+function surf(o, N = 70, nv = 18) {
+  const R = [], Z = [], PH = [];
+  let r = .03 * o.L, z = 0;
+  for (let i = 0; i <= N; i++) {
+    const u = i / N, ph = o.phi0 + o.a1 * u + o.a2 * u * u * u;
+    R[i] = r; Z[i] = z; PH[i] = ph;
+    r += Math.sin(ph) * o.L / N; z += Math.cos(ph) * o.L / N;
+  }
+  const ca = Math.cos(o.az), sa = Math.sin(o.az), pos = [], uv = [], idx = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i / N, w = o.W * Math.pow(Math.sin(Math.PI * Math.pow(u, .78)), .72), ph = PH[i];
+    const nr = -Math.cos(ph), nz = Math.sin(ph), tw = o.tw * u, ct = Math.cos(tw), st = Math.sin(tw);
+    for (let j = 0; j <= nv; j++) {
+      const v = -1 + 2 * j / nv;
+      const off = w * (-o.k * v * v + o.ruf * Math.sin(u * o.fr + o.ph + v * 1.3) * v * v * smooth(.15, .6, u) - .1 * Math.exp(-v * v / .02));
+      const sv = v * w, side = sv * ct - off * st, nA = sv * st + off * ct;
+      const rad = R[i] + nr * nA, zl = Z[i] + nz * nA, tang = side + o.bend * u * u * o.L;
+      pos.push(ca * rad - sa * tang, sa * rad + ca * tang, zl);
+      uv.push(j / nv, u);
+    }
+  }
+  for (let i = 0; i < N; i++) for (let j = 0; j < nv; j++) { const a = i * (nv + 1) + j, b = a + nv + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+function petalOpts(L, az, inner) {
+  return {
+    L: L * rnd(.9, 1.06), W: L * (inner ? rnd(.2, .235) : rnd(.15, .18)), az,
+    phi0: rnd(.7, .9), a1: rnd(.9, 1.25), a2: rnd(1.2, 2.3),
+    tw: rnd(-1, 1), bend: rnd(-.18, .18), k: rnd(.22, .4),
+    ruf: rnd(.16, .3), fr: rnd(16, 26), ph: rnd(0, TAU),
+  };
+}
+const shadowed = m => { m.castShadow = m.receiveShadow = true; return m; };
+const aim = (obj, from, axis) => obj.quaternion.setFromUnitVectors(from, V3(axis).normalize());
+
+/* ---------- flower parts ---------- */
+const petals = [], pivots = [];
+
+function stamens(piv, L) {
+  const base = rnd(0, TAU);
+  for (let i = 0; i < 7; i++) {
+    const pist = i === 6, a = pist ? rnd(0, TAU) : base + i * TAU / 6 + rnd(-.25, .25);
+    const len = L * (pist ? .78 : rnd(.55, .68)), sp = pist ? .12 : rnd(.28, .42), ca = Math.cos(a), sa = Math.sin(a);
+    const at = t => new THREE.Vector3(ca * sp * len * t * t, sa * sp * len * t * t, len * t * (1 - .15 * t));
+    const curve = new THREE.CatmullRomCurve3([0, .25, .5, .75, 1].map(at));
+    piv.add(shadowed(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, .011 * L * (pist ? 1.3 : 1), 6), pist ? pistM : filM)));
+    const tip = at(1);
+    if (pist) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(.03 * L, 12, 10), stigM); s.position.copy(tip); piv.add(shadowed(s));
+    } else {
+      const side = new THREE.Vector3().crossVectors(curve.getTangent(1), new THREE.Vector3(ca, sa, .3)).normalize();
+      const an = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), anthM);
+      an.scale.set(.075 * L, .02 * L, .02 * L); an.position.copy(tip);
+      an.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), side);
+      piv.add(shadowed(an));
+    }
+  }
+}
+function lily(pos, axis, L) {
+  const grp = new THREE.Group(), piv = new THREE.Group();
+  grp.position.set(...pos); aim(grp, new THREE.Vector3(0, 0, 1), axis); grp.add(piv);
+  const base = rnd(0, TAU);
+  for (let k = 0; k < 2; k++) for (let i = 0; i < 3; i++) {
+    const az = base + i * TAU / 3 + (k ? TAU / 6 : 0) + rnd(-.12, .12);
+    const m = shadowed(new THREE.Mesh(surf(petalOpts(L, az, k === 1)), petalMats[(i + k) % 2]));
+    piv.add(m); petals.push(m);
+  }
+  stamens(piv, L);
+  scene.add(grp); pivots.push(piv);
+}
+function leaf(pos, axis, az, L) {
+  const o = { L, W: L * .13, az, phi0: rnd(.9, 1.3), a1: rnd(.2, .6), a2: rnd(0, .5), tw: rnd(-.5, .5), bend: rnd(-.1, .1), k: .5, ruf: .05, fr: 9, ph: rnd(0, TAU) };
+  const m = shadowed(new THREE.Mesh(surf(o, 60, 12), leafM));
+  m.position.set(...pos); aim(m, new THREE.Vector3(0, 0, 1), axis); scene.add(m);
+}
+function bud(pos, axis, L) {
+  const pr = [];
+  for (let i = 0; i <= 40; i++) { const s = i / 40; pr.push(new THREE.Vector2(.17 * L * Math.pow(Math.sin(Math.PI * Math.pow(s, .72)), .8) + .0005, s * L)); }
+  const g = new THREE.LatheGeometry(pr, 48), p = g.attributes.position, col = [];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + .1 * Math.cos(3 * Math.atan2(z, x));
+    p.setX(i, x * k); p.setZ(i, z * k);
+    col.push(...mix([.28, .46, .14], [.88, .84, .3], smooth(.05, .55, y / L)));
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+  const m = shadowed(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .4 })));
+  m.position.set(...pos); aim(m, new THREE.Vector3(0, 1, 0), axis); scene.add(m);
+}
+function stem(from, axis, to, r) {
+  const ax = V3(axis).normalize(), a = V3(from);
+  const ctrl = new THREE.Vector3(a.x - ax.x * .7, a.y - ax.y * .7 - .3, a.z - ax.z * .7);
+  scene.add(shadowed(new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, ctrl, V3(to)), 48, r, 10), stemM)));
+}
+
+/* ---------- compose the bouquet ---------- */
+const root = [.12, -2.5, -.35];
+const F = [
+  { c: [-.52, .8, 0], a: [-.72, .28, .63], L: 1.15 },
+  { c: [.52, .18, .28], a: [.3, .02, .95], L: 1.2 },
+  { c: [-.6, -.85, .12], a: [-.42, -.5, .75], L: 1.18 },
+];
+const B = { c: [.34, 1.2, -.3], a: [.25, .95, .15], L: .72 };
+[...F, B].forEach(f => stem(f.c, f.a, root, .035));
+leaf([.05, .75, -.3], [.2, .9, .3], .3, .9);
+leaf([.1, -.2, -.3], [-.1, .9, .3], 2.6, .85);
+leaf([.2, -.5, -.35], [.5, .7, .3], 0, .95);
+leaf([.1, -1.4, -.3], [-.5, .6, .4], 3.3, .8);
+leaf([.55, .9, -.4], [.6, .6, .2], .4, .7);
+bud(B.c, B.a, B.L);
+F.forEach(f => lily(f.c, f.a, f.L));
+
+/* ---------- floating pollen dust ---------- */
+const N = 260, pp = new Float32Array(N * 3);
+for (let i = 0; i < N; i++) { pp[i * 3] = rnd(-3, 3); pp[i * 3 + 1] = rnd(-2.6, 2.8); pp[i * 3 + 2] = rnd(-3, 3); }
+const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pp, 3));
+const sprite = tex(64, 64, g => {
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,230,240,1)'); r.addColorStop(1, 'rgba(255,230,240,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+});
+scene.add(new THREE.Points(pg, new THREE.PointsMaterial({ map: sprite, size: .07, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: .7 })));
+
+/* ---------- animate ---------- */
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
+  petals.forEach((m, i) => { m.rotation.x = Math.sin(t * .6 + i * 1.7) * .02; m.rotation.y = Math.cos(t * .5 + i * 2.3) * .02; });
+  pivots.forEach((p, i) => { p.rotation.z = Math.sin(t * .3 + i) * .03; });
+  for (let i = 0; i < N; i++) { pp[i * 3 + 1] += dt * .05; if (pp[i * 3 + 1] > 2.8) pp[i * 3 + 1] = -2.6; }
+  pg.attributes.position.needsUpdate = true;
+  controls.update();
+  renderer.render(scene, camera);
+});
+setTimeout(() => document.getElementById('hint').style.opacity = 0, 4500);
+</script>
+</body>
+</html>
